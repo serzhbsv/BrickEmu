@@ -1,0 +1,51 @@
+name: Build Android libretro core
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.abi }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64, x86]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up NDK r27c
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: false
+
+      - name: Build core
+        shell: bash
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -e
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          case "${{ matrix.abi }}" in
+            arm64-v8a)   CC=aarch64-linux-android21-clang ;;
+            armeabi-v7a) CC=armv7a-linux-androideabi21-clang ;;
+            x86_64)      CC=x86_64-linux-android21-clang ;;
+            x86)         CC=i686-linux-android21-clang ;;
+          esac
+          mkdir -p build/${{ matrix.abi }}
+          "$BIN/$CC" -std=c++17 -O2 -fPIC -shared -I. \
+            -o build/${{ matrix.abi }}/brickemu_libretro.so \
+            libretro.cpp ht943.cpp em73000.cpp spl0x.cpp ks56cx2x.cpp
+          ls -l build/${{ matrix.abi }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: brickemu_libretro-${{ matrix.abi }}
+          path: build/${{ matrix.abi }}/brickemu_libretro.so
