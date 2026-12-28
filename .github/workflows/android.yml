@@ -2,8 +2,7 @@ name: Build BrickEmu libretro core (Android)
 
 on:
   push:
-    branches: [ main, master ]
-    tags: [ "v*" ]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -11,67 +10,53 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ matrix.abi }}
+    name: Build ${{ matrix.ABI }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        abi: [ arm64-v8a, armeabi-v7a, x86_64, x86 ]
+        ABI: [arm64-v8a, armeabi-v7a, x86_64, x86]
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Android NDK r27c
+      - name: Setup NDK r27c
         id: ndk
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r27c
+          add-to-path: false
 
       - name: Build core
         shell: bash
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
         run: |
-          ABI="${{ matrix.abi }}"
+          ABI=${{ matrix.ABI }}
           case "$ABI" in
-            arm64-v8a)  CC="aarch64-linux-android21-clang++" ;;
-            armeabi-v7a) CC="armv7a-linux-androideabi21-clang++" ;;
-            x86_64)     CC="x86_64-linux-android21-clang++" ;;
-            x86)        CC="i686-linux-android21-clang++" ;;
+            arm64-v8a)   TRIPLE=aarch64-linux-android21 ;;
+            armeabi-v7a) TRIPLE=armv7a-linux-androideabi21 ;;
+            x86_64)      TRIPLE=x86_64-linux-android21 ;;
+            x86)         TRIPLE=i686-linux-android21 ;;
           esac
           mkdir -p "build/$ABI"
-          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/$CC" \
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/${TRIPLE}-clang++" \
             -std=c++17 -O2 -fPIC -shared -static-libstdc++ -I. \
-            -o "build/$ABI/brickemu_libretro.so" \
+            -o "build/$ABI/brickemu_libretro_$ABI.so" \
             libretro.cpp ht943.cpp em73000.cpp spl0x.cpp ks56cx2x.cpp
-
-      - name: Verify exports
-        shell: bash
-        run: |
-          ABI="${{ matrix.abi }}"
-          NM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
-          SO="build/$ABI/brickemu_libretro.so"
-          if "$NM" -D "$SO" | grep -q " T retro_init"; then
-            echo "retro_init exported: OK"
-          else
-            echo "::error::retro_init not exported!"
-            exit 1
-          fi
-          if "$NM" -D "$SO" | grep "_ZT" ; then
-            echo "::warning::Unresolved _ZT* symbols in dynamic table — libc++ not statically linked?"
-          fi
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D "build/$ABI/brickemu_libretro_$ABI.so" | grep -q " T retro_init" || { echo "retro_init not exported!"; exit 1; }
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: brickemu_libretro-${{ matrix.abi }}
-          path: build/${{ matrix.abi }}/brickemu_libretro.so
+          name: brickemu_libretro-${{ matrix.ABI }}
+          path: build/${{ matrix.ABI }}/brickemu_libretro_${{ matrix.ABI }}.so
 
   release:
-    name: Attach cores to GitHub Release
+    name: Update rolling release (latest)
     needs: build
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
-
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -79,8 +64,21 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Create release and upload .so files
+      - name: Pack zip and checksums
+        shell: bash
+        run: |
+          cd dist
+          zip -j BrickEmu_libretro_android.zip *.so
+          sha256sum *.so > SHA256SUMS.txt
+
+      - name: Update release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.so
-          generate_release_notes: true
+          tag_name: latest
+          name: "BrickEmu libretro core (Android, auto-build)"
+          body: "Автоматическая сборка последнего коммита main. Скачайте BrickEmu_libretro_android.zip и положите нужный .so (под вашу архитектуру) в cores/ RetroArch."
+          files: |
+            dist/BrickEmu_libretro_android.zip
+            dist/SHA256SUMS.txt
+          overwrite_files: true
+          fail_on_unmatched_files: true
